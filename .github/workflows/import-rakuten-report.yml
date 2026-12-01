@@ -1,6 +1,8 @@
 name: Import Rakuten affiliate report
 
-# data/rakuten_reports/ にCSVを追加(GitHubの画面からアップロードでOK)すると、ショップ別の売上重みを更新する。
+# data/rakuten_reports/ にCSVを追加(GitHubの画面からアップロードでOK)すると、次を更新する。
+#   - ショップ別レポート(CSV) → data/sales_weights.json / sales_report.md(ショップ別の売上重み)
+#   - 日次レポート(期間別成果のCSV) → data/funnel_report.md(閲覧 → クリック → 購入の流れ)
 on:
   push:
     paths:
@@ -25,11 +27,13 @@ jobs:
           python-version: "3.12"
       - name: Build shop weights from report
         run: python scripts/import_rakuten_report.py
-      - name: Commit weights
+      - name: Build funnel report (views -> clicks -> orders)
+        run: python scripts/funnel_report.py
+      - name: Commit reports
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          for f in data/sales_weights.json data/sales_report.md; do [ -f "$f" ] && git add "$f"; done
-          git diff --staged --quiet || git commit -m "chore: update shop weights from Rakuten report"
+          for f in data/sales_weights.json data/sales_report.md data/funnel_report.md; do [ -f "$f" ] && git add "$f"; done
+          git diff --staged --quiet || git commit -m "chore: update reports from Rakuten CSV"
           git pull --rebase
           git push
