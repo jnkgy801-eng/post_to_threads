@@ -105,13 +105,13 @@ class ThreadTest(unittest.TestCase):
 
     def test_pr_in_main_can_be_enabled(self) -> None:
         item = make_item("電気毛布 洗える")
-        t = sb.build_thread(item, "電気毛布", "seasonal", [], None, keyword="電気毛布", pr_in_main=True)
+        t = sb.build_thread(item, "電気毛布", "seasonal", [], None, keyword="電気毛布", style="problem", pr_in_main=True)
         self.assertTrue(t.main_text.startswith(sb.PR_LABEL))
 
     def test_ask_ratio_extremes(self) -> None:
         item = make_item("電気毛布 洗える")
         for ratio, expected in ((0.0, "cta"), (1.0, "ask")):
-            t = sb.build_thread(item, "電気毛布", "seasonal", [], None, keyword="電気毛布", ask_ratio=ratio)
+            t = sb.build_thread(item, "電気毛布", "seasonal", [], None, keyword="電気毛布", style="problem", ask_ratio=ratio)
             self.assertEqual(t.closing_type, expected)
 
 
@@ -139,7 +139,7 @@ class LinkAndPointDayTest(unittest.TestCase):
 
     def test_link_in_main_has_pr_and_fits(self) -> None:
         item = make_item("電気毛布 洗える シングル")
-        t = sb.build_thread(item, "電気毛布", "seasonal", [], None, keyword="電気毛布", link_in_main_ratio=1.0)
+        t = sb.build_thread(item, "電気毛布", "seasonal", [], None, keyword="電気毛布", style="problem", link_in_main_ratio=1.0)
         self.assertTrue(t.link_in_main)
         self.assertIsNone(t.reply_text)
         self.assertTrue(t.main_text.startswith(sb.PR_LABEL))  # 本文にリンクを置くなら広告表示は必須
@@ -152,23 +152,23 @@ class LinkAndPointDayTest(unittest.TestCase):
             random.seed(n)
             item = make_item("電気毛布 洗える 長い商品名" * 3)
             item = sb.Item(**{**vars(item), "url": "https://hb.afl.rakuten.co.jp/" + "a" * 345})
-            t = sb.build_thread(item, "電気毛布", "seasonal", [], None, keyword="電気毛布", link_in_main_ratio=1.0)
+            t = sb.build_thread(item, "電気毛布", "seasonal", [], None, keyword="電気毛布", style="problem", link_in_main_ratio=1.0)
             holder = t.main_text if t.link_in_main else (t.reply_text or "")
             self.assertTrue(holder.endswith(item.url))
             self.assertLessEqual(len(t.main_text), sb.THREADS_TEXT_MAX)
 
     def test_point_day_is_in_main_once(self) -> None:
         item = make_item("電気毛布 洗える")
-        t = sb.build_thread(item, "電気毛布", "seasonal", [], None, day=date(2026, 11, 15), keyword="電気毛布",
+        t = sb.build_thread(item, "電気毛布", "seasonal", [], None, day=date(2026, 11, 15), keyword="電気毛布", style="problem",
                             ask_ratio=0.0)
         self.assertIn("5と0のつく日", t.main_text)
         self.assertIn("要エントリー", t.main_text)
         self.assertNotIn("5と0のつく日", t.reply_text or "")
-        t2 = sb.build_thread(item, "電気毛布", "seasonal", [], None, day=date(2026, 11, 17), keyword="電気毛布",
+        t2 = sb.build_thread(item, "電気毛布", "seasonal", [], None, day=date(2026, 11, 17), keyword="電気毛布", style="problem",
                              ask_ratio=0.0)
         self.assertNotIn("5と0のつく日", t2.main_text)
         # 質問締め(既定)のときは、本文を広告っぽくしないためリプ欄に入れる
-        t3 = sb.build_thread(item, "電気毛布", "seasonal", [], None, day=date(2026, 11, 15), keyword="電気毛布")
+        t3 = sb.build_thread(item, "電気毛布", "seasonal", [], None, day=date(2026, 11, 15), keyword="電気毛布", style="problem")
         self.assertNotIn("5と0のつく日", t3.main_text)
         self.assertIn("5と0のつく日", t3.reply_text or "")
 
@@ -262,6 +262,111 @@ class GenreTest(unittest.TestCase):
             pairs += month
         missing = sorted({q for q, _ in pairs} - set(PAIN_POINTS))
         self.assertEqual(missing, [])
+
+
+class DiscoveryDefaultsTest(unittest.TestCase):
+    """2026-11-30 の見直し(発見型ジャンル・価格帯・送料無料・質問型既定)の回帰テスト。"""
+
+    ENV = {"RAKUTEN_APP_ID": "a", "RAKUTEN_ACCESS_KEY": "b", "RAKUTEN_AFFILIATE_ID": "c", "BUFFER_API_KEY": "d"}
+
+    def _cfg(self, **extra: str) -> sb.Config:
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {**self.ENV, **extra}, clear=True):
+            return sb.load_config()
+
+    def test_defaults(self) -> None:
+        cfg = self._cfg()
+        self.assertEqual(cfg.post_style, "question")
+        self.assertEqual(cfg.link_in_main_ratio, 0.0)
+        self.assertIn("finds", cfg.niches)
+        self.assertNotIn("daily", cfg.niches)  # 消耗品は既定から外した
+        self.assertTrue(cfg.require_free_shipping)
+        self.assertFalse(cfg.price_override)
+
+    def test_category_price_band_and_override(self) -> None:
+        cfg = self._cfg()
+        eff = sb.cfg_for_category(cfg, "finds")
+        self.assertEqual((eff.min_price, eff.max_price), sb.NICHE_PRICE_BANDS["finds"])
+        self.assertEqual(sb.cfg_for_category(cfg, "general"), cfg)  # 帯の無いカテゴリはそのまま
+        fixed = self._cfg(MAX_PRICE="9000")
+        self.assertTrue(fixed.price_override)
+        self.assertEqual(sb.cfg_for_category(fixed, "finds"), fixed)  # 明示指定が優先
+
+    def test_free_shipping_is_required_by_default(self) -> None:
+        cfg = self._cfg()
+        self.assertTrue(sb._is_eligible(make_item("x", price=1500, free=True), cfg))
+        self.assertFalse(sb._is_eligible(make_item("x", price=1500, free=False), cfg))
+        loose = self._cfg(REQUIRE_FREE_SHIPPING="false")
+        self.assertTrue(sb._is_eligible(make_item("x", price=1500, free=False), loose))
+
+    def test_every_default_category_has_templates_and_topic(self) -> None:
+        for niche in sb.DEFAULT_NICHES.split(","):
+            if niche != "seasonal":
+                self.assertIn(niche, sb.TEMPLATES, niche)
+                self.assertIn(niche, sb.CATEGORY_TOPIC, niche)
+                self.assertIn(niche, sb.NICHE_PRICE_BANDS, niche)
+
+    def test_finds_questions_are_safe_and_formatted(self) -> None:
+        for _id, text in sb.TEMPLATES["finds"]:
+            out = text.format(n="ケーブルクリップ")
+            self.assertNotIn("{", out)
+            self.assertLessEqual(len(out), sb.THREADS_TEXT_MAX)
+            self.assertIsNone(BANNED.search(out), out)
+
+    def test_new_engagement_questions_have_offers_and_stay_in_band(self) -> None:
+        questions = dict(sb.ENGAGEMENT_QUESTIONS)
+        for qid in (22, 23, 24, 25):
+            self.assertIn(qid, questions)
+            self.assertIn(qid, sb.ENGAGE_OFFERS)
+            self.assertIsNone(BANNED.search(questions[qid]), questions[qid])
+        for qid, spec in sb.ENGAGE_OFFERS.items():
+            self.assertLessEqual(spec.max_price, 5000, qid)  # 質問に添える商品は5,000円以内
+
+    def test_select_item_applies_band_but_not_for_offers(self) -> None:
+        from unittest import mock
+        cfg = self._cfg()
+        cheap, mid = make_item("a", price=2500), make_item("b", price=6000)
+        mid = sb.replace(mid, code="shop:2")
+        with mock.patch.object(sb, "fetch_items", return_value=[cheap, mid]), mock.patch.object(sb.time, "sleep"):
+            picked = sb.select_item([("q", "n", "finds")], set(), cfg)
+            self.assertEqual(picked[0].price, 2500)  # finds は3,000円以内だけ
+            offer_cfg = sb.replace(cfg, min_price=5000, max_price=8000)
+            picked = sb.select_item([("q", "n", "finds")], set(), offer_cfg, use_price_bands=False)
+            self.assertEqual(picked[0].price, 6000)  # 質問に添える商品は質問側の価格帯を使う
+
+
+class FunnelReportTest(unittest.TestCase):
+    CSV = ('"期間別成果: 2026.11"\n\n発生日,成果報酬,クリック数,売上件数,売上金額\ndate,rewards,clicks,sales,amount\n'
+           '2026-11-01,0,14,0,0\n2026-11-03,0,6,0,0\n2026-11-04,50,10,1,2500\n')
+
+    def test_daily_csv_is_detected_and_parsed(self) -> None:
+        import tempfile
+        import funnel_report as fr
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "monthly.csv"
+            path.write_text("\ufeff" + self.CSV, encoding="utf-8")
+            self.assertTrue(fr.is_daily_report(path))
+            daily = fr.load_daily([path])
+            self.assertEqual(sum(v["clicks"] for v in daily.values()), 30)
+            self.assertEqual(daily[date(2026, 11, 4)]["sales"], 1)
+            shop = Path(tmp) / "shop.csv"
+            shop.write_text("ショップ名,報酬\nA店,100\n", encoding="utf-8")
+            self.assertFalse(fr.is_daily_report(shop))  # ショップ別レポートは日次扱いしない
+
+    def test_rule_of_three(self) -> None:
+        import funnel_report as fr
+        self.assertAlmostEqual(fr.upper95(174), 0.0169, places=3)  # 174件で0件 → 約1.7%以下
+
+    def test_report_renders_with_and_without_sales(self) -> None:
+        import funnel_report as fr
+        daily = {date(2026, 11, 1): {"clicks": 40, "sales": 0, "reward": 0, "amount": 0},
+                 date(2026, 11, 3): {"clicks": 20, "sales": 0, "reward": 0, "amount": 0}}
+        text = fr.build_report(daily, [])
+        self.assertIn("クリック 60件", text)
+        self.assertIn("成果0件", text)
+        daily[date(2026, 11, 3)]["sales"] = 2
+        self.assertIn("購入率", fr.build_report(daily, []))
 
 
 if __name__ == "__main__":

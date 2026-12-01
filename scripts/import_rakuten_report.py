@@ -35,6 +35,9 @@ OUT_FILE = DATA_DIR / "sales_weights.json"
 REPORT_FILE = DATA_DIR / "sales_report.md"
 METRICS_FILE = DATA_DIR / "threads_metrics.json"
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from funnel_report import is_daily_report  # noqa: E402  日次形式(発生日 × クリック数)のCSVは funnel_report.py が扱う
+
 SHRINK_K = 3  # 紹介回数がこの回数ぶん、平均に寄せる
 WEIGHT_MIN, WEIGHT_MAX = 0.5, 2.0
 SHOP_COLUMN_HINTS = ("ショップ名", "ショップ", "店舗")
@@ -164,6 +167,13 @@ def main(argv: list[str]) -> int:
     paths = [Path(a) for a in argv] or sorted(REPORT_DIR.glob("*.csv"))
     if not paths:
         print(f"CSVがありません。{REPORT_DIR} に楽天アフィリエイトのショップ別レポート(CSV)を置いてください。")
+        return 0
+    daily_paths = [p for p in paths if is_daily_report(p)]
+    paths = [p for p in paths if p not in daily_paths]
+    if daily_paths:
+        print(f"日次形式のCSVは funnel_report.py で集計します(ショップ別の重みには使いません): {[p.name for p in daily_paths]}")
+    if not paths:
+        print("ショップ別レポートのCSVがないため、ショップ別の重みは更新しません。")
         return 0
     try:
         revenue, clicks = load_revenue(paths)

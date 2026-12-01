@@ -75,7 +75,7 @@ POSTED_FILE = Path(__file__).resolve().parent.parent / "data" / "posted.json"
 # Threads の本文上限は500文字。固定コメントなので余裕はあるが念のため。
 THREADS_TEXT_MAX = 480
 MIN_LEAD_MINUTES = 20  # 予約時刻が近すぎるとBuffer側で弾かれ得るため、これ未満の枠は使わない
-MAX_KEYWORD_TRIES = 4  # 1枠あたり、候補が見つかるまで試すキーワード数
+MAX_KEYWORD_TRIES = 6  # 1枠あたり、候補が見つかるまで試すキーワード数(送料無料・価格帯の条件で絞られる分、増やした)
 HTTP_TIMEOUT = 30
 MAX_ATTEMPTS = 3
 
@@ -97,6 +97,14 @@ NICHE_KEYWORDS: dict[str, list[Pair]] = {
     # ※ 件数が少ない(多くが n<=11)ので「傾向」として扱い、重みは feedback.json 側で自動調整される。
     "daily": [_p("食器用洗剤"), _p("洗濯洗剤"), _p("柔軟剤"), _p("ドリップコーヒー"),
               _p("トイレットペーパー"), _p("ティッシュ ボックス", "ティッシュ")],
+    # 分析(2026-11, 楽天アフィリエイトの11月レポート): クリック174件に対して成果0件。消耗品(daily)は「いつもの銘柄」が決まっていて、
+    # SNSで見かけても乗り換える理由がない。閲覧数でも daily は最下位(幾何平均40)。一方、Threadsで伸びた質問は
+    # 「◯円以内で買ってよかった」「一人暮らしで最初に買えばよかった」など、"発見"と"低予算"の話題。
+    # → 既定のジャンルを、読者の関心に合う「発見型の小物(3,000円以内)」に切り替えた。daily は NICHES=daily で戻せる。
+    # (体験の偽装はしない。商品ページの事実(評価・件数・価格・送料)だけを根拠にする方針は変えない)
+    "finds": [_p("一人暮らし 便利グッズ", "一人暮らしの便利グッズ"), _p("ケーブル クリップ", "ケーブルクリップ"),
+              _p("突っ張り棒"), _p("洗濯ネット"), _p("キッチン 便利グッズ", "キッチン便利グッズ"),
+              _p("マグネット フック", "マグネットフック"), _p("デスク 収納", "デスク収納")],
     "storage": [_p("収納ケース"), _p("隙間 収納", "隙間収納"), _p("ケーブル 収納", "ケーブル収納"),
                 _p("キッチン 収納", "キッチン収納"), _p("衣類 収納", "衣類収納")],
     "clean": [_p("掃除 ブラシ", "掃除グッズ"), _p("洗濯洗剤"), _p("時短 便利グッズ", "時短グッズ"),
@@ -126,8 +134,17 @@ SEASONAL_KEYWORDS: dict[int, list[Pair]] = {
     11: [_p("電気毛布"), _p("こたつ"), _p("加湿器"), _p("セラミックヒーター"), _p("空気清浄機")],
     12: [_p("電気毛布"), _p("こたつ"), _p("セラミックヒーター"), _p("加湿器"), _p("結露 対策", "結露対策")],
 }
-DEFAULT_NICHES = "daily,seasonal"
+DEFAULT_NICHES = "finds,storage,clean,seasonal"
 VALID_NICHES = set(NICHE_KEYWORDS) | {"seasonal"}
+
+# ジャンル別の価格帯(円)。SNSで見かけた商品を「その場で買う」には、価格が低く送料の負担が小さいことが前提になる。
+# 質問投稿で伸びたのも「300円・1,000円・3,000円以内」だった。季節家電だけは「今必要」なので上限を上げる。
+# MIN_PRICE / MAX_PRICE を環境変数で指定したときは、全ジャンルでそちらを使う。
+NICHE_PRICE_BANDS: dict[str, tuple[int, int]] = {
+    "finds": (300, 3000), "storage": (500, 3000), "clean": (500, 3000), "home": (500, 4000),
+    "daily": (500, 4000), "food": (500, 4000), "beauty": (500, 3000), "gadget": (1000, 5000),
+    "seasonal": (1000, 8000),
+}
 
 # 投稿対象から外す商品(規制商材・ふるさと納税・中古・予約など)
 NG_NAME = re.compile(r"ふるさと納税|中古|医薬品|第[1-3]類|コンタクト|アダルト|大人のおもちゃ|予約販売")
@@ -192,6 +209,13 @@ TEMPLATES: dict[str, list[Tpl]] = {
         (2, "{n}って、ついいつものを選びがちじゃないですか？\n最近乗り換えた人、いますか？"),
     ],
     "beauty": [(0, "{n}、プチプラ派？デパコス派？\nその理由も聞きたいです👇")],
+    # 発見型の小物。伸びた型(金額の条件・「もっと早く買えばよかった」・二択)を踏襲。体験の偽装になる「使ってみた」は使わない
+    "finds": [
+        (0, "{n}、「もっと早く買えばよかった」って思ったこと、ありますか？\n後悔した人もぜひ😂"),
+        (1, "{n}って、100均で十分？それともちゃんとしたのを買う派？\n理由も聞きたいです"),
+        (2, "{n}、いくらまでなら出せますか？\n①〜500円 ②〜1,500円 ③それ以上\n番号で教えてください👇"),
+        (3, "{n}で「これは買って正解だった」ってもの、ありますか？\n選んだ理由も聞きたいです👀"),
+    ],
     "gadget": [(0, "{n}、ちゃんと良いものを買う派？コスパ重視派？\nどっちか教えてください👇")],
     "food": [(0, "{n}、ストックしておく派？\n食べたいときに買う派？")],
 }
@@ -222,6 +246,11 @@ ENGAGEMENT_QUESTIONS: list[Tpl] = [
     (19, "300円以内で「地味に生活が楽になった」ものを教えてください！"),
     (20, "5,000円以内で「もっと早く買えばよかった」と思った家電は？"),
     (21, "1,500円以内で「ついリピートしてる」ものはありますか？"),
+    # --- 新規(2026-11-30): 伸びた「予算つき×買ってよかった/最初に買えばよかった」に、プロフィールの軸(おうち時間・在宅・一人暮らし)を掛け合わせた派生 ---
+    (22, "1,000円以内で「おうち時間が快適になった」ものは何ですか？"),
+    (23, "在宅ワークの机まわりで、1,500円以内で「買ってよかった」ものは何ですか？"),
+    (24, "2,000円以内で「一人暮らしに必要だった」ものを教えてください！"),
+    (25, "500円以内で「地味に助かってる」ものはありますか？"),
 ]
 ENGAGEMENT_TOPIC = "暮らし"
 
@@ -235,19 +264,24 @@ class OfferSpec:
     ceiling: int | None = None  # 質問文の「◯円以内」。リプ欄で「◯円以内の候補」と言えるのは price<=ceiling のときだけ(max_priceで保証)
 
 
+# 2026-11-30: 添える商品を「発見型(finds)」中心に変更。消耗品(daily)は「リピート」の質問(21)だけに残した。
 ENGAGE_OFFERS: dict[int, OfferSpec] = {
-    1: OfferSpec(("daily",), 1000, 4000),
-    3: OfferSpec(("daily", "clean"), 1000, 4000),
-    4: OfferSpec(("clean",), 1000, 4000),
-    10: OfferSpec(("food", "home", "clean"), 300, 1000, 1000),
-    12: OfferSpec(("seasonal", "daily"), 1000, 5000),
-    14: OfferSpec(("daily", "clean", "storage"), 1000, 3000, 3000),
-    15: OfferSpec(("daily", "clean"), 1000, 4000),
-    16: OfferSpec(("food", "clean"), 300, 500, 500),
-    17: OfferSpec(("daily", "storage"), 1000, 4000),
-    18: OfferSpec(("daily", "clean"), 1000, 2000, 2000),
+    1: OfferSpec(("finds", "clean", "storage"), 1000, 3000),
+    3: OfferSpec(("finds", "clean", "storage"), 1000, 3000),
+    4: OfferSpec(("clean", "finds"), 1000, 3000),
+    10: OfferSpec(("finds", "home", "clean"), 300, 1000, 1000),
+    12: OfferSpec(("seasonal", "finds"), 1000, 5000),
+    14: OfferSpec(("finds", "clean", "storage"), 1000, 3000, 3000),
+    15: OfferSpec(("finds", "clean", "storage"), 1000, 3000),
+    16: OfferSpec(("finds", "clean"), 300, 500, 500),
+    17: OfferSpec(("finds", "storage"), 1000, 3000),
+    18: OfferSpec(("finds", "clean"), 1000, 2000, 2000),
     20: OfferSpec(("seasonal", "gadget"), 3000, 5000, 5000),
-    21: OfferSpec(("daily", "food"), 500, 1500, 1500),
+    21: OfferSpec(("daily", "food", "finds"), 500, 1500, 1500),
+    22: OfferSpec(("finds", "home"), 300, 1000, 1000),
+    23: OfferSpec(("finds",), 300, 1500, 1500),
+    24: OfferSpec(("finds", "clean", "storage"), 500, 2000, 2000),
+    25: OfferSpec(("finds", "clean"), 300, 500, 500),
 }
 # セール期間(SALE_EVENTS)の質問。楽天ブラックフライデーのショップ買いまわりは「1ショップ税込1,000円以上」なので、1,000円以上の日用品を置く。
 ENGAGE_SALE_QUESTIONS: list[Tpl] = [
@@ -256,7 +290,7 @@ ENGAGE_SALE_QUESTIONS: list[Tpl] = [
     (3, "{event}の「日用品まとめ買い」、洗剤やペーパー類はもう済ませましたか？\n①済んだ ②これから ③今回は見送り"),
     (4, "去年の{event}で「買ってよかった」ものは何ですか？"),
 ]
-SALE_OFFER = OfferSpec(("daily",), 1000, 4000)
+SALE_OFFER = OfferSpec(("finds", "daily"), 1000, 4000)
 ENGAGE_OFFER_LEADS = (  # 「定番」「人気」など、事実で裏づけられない評価語は入れない(評価・件数は次の行に事実として出す)
     "選ぶ目安に、候補をひとつ置いておきます👇",
     "参考までに、候補をひとつ置いておきます👇",
@@ -264,7 +298,7 @@ ENGAGE_OFFER_LEADS = (  # 「定番」「人気」など、事実で裏づけら
 
 # トピックタグ(Threadsは1投稿1タグ)。ジャンルごとの広めのタグ。seasonalは商品名を使う。
 CATEGORY_TOPIC = {
-    "daily": "日用品", "storage": "収納", "clean": "掃除", "home": "おうち時間",
+    "finds": "便利グッズ", "daily": "日用品", "storage": "収納", "clean": "掃除", "home": "おうち時間",
     "beauty": "プチプラコスメ", "gadget": "ガジェット", "food": "グルメ",
 }
 RECENT_KEEP = 12  # 直近N件のテンプレートは再利用しない(同じ文面の連投を避ける)
@@ -276,7 +310,13 @@ RECENT_KEEP = 12  # 直近N件のテンプレートは再利用しない(同じ�
 # 「使ってみた」等の体験の偽装や、効能効果の表現は入れない。
 # テンプレートキーは "ps:{id}"。IDは固定(既存のIDを振り直さない)ので、分析ログ(post_log.jsonl)と突き合わせ可能。
 # ---------------------------------------------------------------------------
-DEFAULT_POST_STYLE = "problem"
+# 2026-11-30: 既定を質問型に戻した。11月の実績(Threadsの閲覧数と、楽天アフィリエイトの日次クリック):
+#   11/01-11/12 質問型の商品投稿(リンクはリプ欄): 1投稿あたり閲覧約200 / 楽天のクリック 1日8.7件
+#   11/13-11/20 「悩み→解決」型(problem)         : 1投稿あたり閲覧約50  / 楽天のクリック 1日5.6件
+#   11/21-11/30 problem + リンクを本文(LINK_IN_MAIN)+質問に商品リプ: 商品投稿の閲覧は1投稿約38 / クリック 1日2.5件
+# クリックは投稿単位ではなく日次でしか分からず、前の投稿に遅れて入るため厳密な比較ではないが、
+# 商品投稿の閲覧数の低下に合わせて、クリックも減っている。
+DEFAULT_POST_STYLE = "question"
 VALID_POST_STYLES = ("problem", "question", "mixed")
 # 旧フレーム(ID 1〜5)は「悩み→選択肢になりそう→質問」で閲覧・返信は狙えるが、購入の後押し(根拠・次の行動)が弱かった。
 # ID 6〜 は「悩み → 解決の根拠 → 判断材料(評価/送料/単価) → リプ欄へ誘導」の購入導線型。IDは固定で、旧IDは欠番として残す。
@@ -374,6 +414,8 @@ class Config:
     ask_closing_ratio: float = DEFAULT_ASK_CLOSING_RATIO
     link_in_main_ratio: float = 0.0
     sale_windows: tuple[tuple[datetime, datetime, str], ...] = ()  # 時刻つきのセール期間(開始前/開催中の言い分け用)
+    require_free_shipping: bool = True  # 送料が別にかかる商品は、SNSからその場で買われにくいので紹介しない
+    price_override: bool = False  # MIN_PRICE / MAX_PRICE を明示したとき True(ジャンル別の価格帯を使わない)
     engage_offer_ratio: float = 0.6  # 質問のみ投稿のうち、商品を1つ添える割合(残りは比較用の対照)
     product_life_topic_ratio: float = 0.5  # 商品投稿のトピックタグを、広い「暮らし」にする割合(タグ別の閲覧数比較用)
 
@@ -544,8 +586,10 @@ def load_config() -> Config:
         lookahead_hours=_env_int("LOOKAHEAD_HOURS", 48, minimum=1),
         jitter_minutes=_env_int("SLOT_JITTER_MINUTES", 8),
         max_scheduled=_env_int("MAX_SCHEDULED", 10, minimum=1),
-        min_price=_env_int("MIN_PRICE", 2000),
-        max_price=_env_int("MAX_PRICE", 12000, minimum=1),
+        min_price=_env_int("MIN_PRICE", 500),
+        max_price=_env_int("MAX_PRICE", 8000, minimum=1),
+        price_override=bool(os.environ.get("MIN_PRICE", "").strip() or os.environ.get("MAX_PRICE", "").strip()),
+        require_free_shipping=os.environ.get("REQUIRE_FREE_SHIPPING", "").strip().lower() not in {"0", "false", "no"},
         manual_keyword=os.environ.get("RAKUTEN_KEYWORD", "").strip(),
         custom_keywords=tuple(
             k.strip() for k in os.environ.get("RAKUTEN_KEYWORDS", "").split(",") if k.strip()
@@ -794,7 +838,17 @@ def fetch_items(keyword: str, cfg: Config) -> list[Item]:
 def _is_eligible(item: Item, cfg: Config) -> bool:
     if NG_NAME.search(item.name) or NG_SHOP.match(item.shop_code):
         return False
+    if cfg.require_free_shipping and not item.postage_free:
+        return False  # 低価格帯で送料が別だと、送料が商品代の大きな割合になり、カートに入れる前に離脱されやすい
     return cfg.min_price <= item.price <= cfg.max_price
+
+
+def cfg_for_category(cfg: Config, category: str) -> Config:
+    """ジャンル別の価格帯を適用した設定を返す。MIN_PRICE/MAX_PRICE の明示指定・手動キーワードのときは変更しない。"""
+    band = NICHE_PRICE_BANDS.get(category)
+    if cfg.price_override or not band:
+        return cfg
+    return replace(cfg, min_price=band[0], max_price=band[1])
 
 
 def _pain_text(item: Item) -> str:
@@ -882,7 +936,8 @@ def ordered_candidates(pool: list[tuple[str, str, str]],
 
 def select_item(pool: list[tuple[str, str, str]], excluded: set[str], cfg: Config,
                 feedback: dict[str, dict[str, float]] | None = None,
-                shop_weights: dict[str, float] | None = None) -> tuple[Item, str, str, str] | None:
+                shop_weights: dict[str, float] | None = None,
+                use_price_bands: bool = True) -> tuple[Item, str, str, str] | None:
     """(商品, 表示名, カテゴリ, 検索キーワード) を返す。見つからなければ None。"""
     tried: set[str] = set()
     candidates = ordered_candidates(pool, feedback)
@@ -899,7 +954,8 @@ def select_item(pool: list[tuple[str, str, str]], excluded: set[str], cfg: Confi
             continue
         # 質問型のときは従来どおりの選定(悩みマッチの優遇なし)にする
         items = annotate_unit_prices(items, query)
-        item = pick_best(items, excluded, cfg, query if cfg.post_style != "question" else None, shop_weights)
+        pick_cfg = cfg_for_category(cfg, category) if use_price_bands else cfg
+        item = pick_best(items, excluded, pick_cfg, query if cfg.post_style != "question" else None, shop_weights)
         if item:
             print(f"選定: keyword={query!r} / {item.name[:40]}")
             return item, name, category, query
@@ -1558,7 +1614,8 @@ def main() -> int:
             topic: str | None = ENGAGEMENT_TOPIC
             if spec and random.random() < cfg.engage_offer_ratio:
                 offer_cfg = replace(cfg, min_price=spec.min_price, max_price=spec.max_price)
-                picked = select_item(offer_pool(spec, now), posted | chosen_now, offer_cfg, None, shop_weights)
+                picked = select_item(offer_pool(spec, now), posted | chosen_now, offer_cfg, None, shop_weights,
+                                     use_price_bands=False)
                 if picked:
                     item, name, _cat, keyword = picked
                     reply_text = build_engage_offer_reply(
